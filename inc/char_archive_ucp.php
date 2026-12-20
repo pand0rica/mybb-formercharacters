@@ -663,11 +663,13 @@ function char_archive_ucp_handle()
         }
 
         $ucp_rows = array();
-        $ucp_labels = char_archive_ucp_app_field_labels();
         $appdata = char_archive_decode_application_ucp_data((string)($entry['application_ucp_data'] ?? ''));
-        if(isset($appdata['tables']['application_ucp_userfields']) && is_array($appdata['tables']['application_ucp_userfields']))
+        $is_new = isset($appdata['tables']['steckbriefe_values']);
+        $ucp_labels = $is_new ? array() : char_archive_ucp_app_field_labels();
+        $display_fields = char_archive_display_fields($appdata['tables']);
+        if($display_fields)
         {
-            foreach($appdata['tables']['application_ucp_userfields'] as $field_row)
+            foreach($display_fields as $field_row)
             {
                 if(!is_array($field_row))
                 {
@@ -689,7 +691,7 @@ function char_archive_ucp_handle()
                     }
                 }
 
-                if(function_exists('char_archive_fix_bare_unicode_escapes'))
+                if(!$is_new && function_exists('char_archive_fix_bare_unicode_escapes'))
                 {
                     $field_value = char_archive_fix_bare_unicode_escapes($field_value);
                 }

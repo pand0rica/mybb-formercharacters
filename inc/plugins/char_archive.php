@@ -25,7 +25,7 @@ if(isset($plugins))
 {
     // Fires inside UserDataHandler::delete_user() before any data is removed.
     // Covers all deletion paths: ACP single, ACP bulk inline, user merge, frontend.
-    $plugins->add_hook('datahandler_user_delete_start', 'char_archive_hook_datahandler_delete_start');
+    $plugins->add_hook('datahandler_user_delete_start', 'char_archive_hook_datahandler_delete_start', 1);
     // ACP single-user delete: fires after confirmation, before delete_user() — kept as early-capture fallback.
     $plugins->add_hook('admin_user_users_delete_commit', 'char_archive_hook_admin_user_delete');
     $plugins->add_hook('admin_tools_menu', 'char_archive_admin_menu');
@@ -106,7 +106,7 @@ function char_archive_install()
             'avatardimensions VARCHAR(20) NOT NULL DEFAULT \'\'',
             'avatar_backup TEXT NULL',
             'profilefields TEXT NULL',
-            'application_ucp_data TEXT NULL',
+            'application_ucp_data LONGTEXT NULL',
             'notes TEXT NULL',
             'approved TINYINT(1) NOT NULL DEFAULT 0',
             'recovered_uid INT(10) UNSIGNED NULL',
@@ -128,6 +128,15 @@ function char_archive_install()
             {
                 error_log('[char_archive] install: CREATE TABLE query failed');
             }
+        }
+    }
+
+    else
+    {
+        $column = $db->fetch_array($db->write_query("SHOW COLUMNS FROM ".TABLE_PREFIX."rpg_char_archive LIKE 'application_ucp_data'"));
+        if($column && strtolower($column['Type']) === 'text')
+        {
+            $db->modify_column('rpg_char_archive', 'application_ucp_data', 'LONGTEXT NULL');
         }
     }
 
@@ -279,8 +288,8 @@ function char_archive_settings_install()
         $summary_setting = array(
             'name' => $summary_setting_name,
             'title' => 'Archived playerstat text: Steckbrieffeld',
-            'description' => 'Waehle ein Steckbrieffeld (Application UCP), dessen Inhalt unter den Posts/Szenen archivierter Charaktere angezeigt werden soll. Wenn kein Wert gefunden wird, wird stattdessen "Notizen" aus dem Archiv-Eintrag genutzt.',
-            'optionscode' => $summary_options,
+            'description' => 'Waehle ein Steckbrieffeld, dessen Inhalt unter den Posts/Szenen archivierter Charaktere angezeigt werden soll. Wenn kein Wert gefunden wird, wird stattdessen "Notizen" aus dem Archiv-Eintrag genutzt.',
+            'optionscode' => $db->escape_string($summary_options),
             'value' => '0',
             'disporder' => 2,
             'gid' => $gid,
@@ -290,7 +299,7 @@ function char_archive_settings_install()
     }
     else
     {
-        $db->update_query('settings', array('optionscode' => $summary_options, 'gid' => $gid), "name='" . $db->escape_string($summary_setting_name) . "'");
+        $db->update_query('settings', array('optionscode' => $db->escape_string($summary_options), 'gid' => $gid), "name='" . $db->escape_string($summary_setting_name) . "'");
     }
 
     // Debug-Settings früherer Versionen entfernen (Debug-Code ist ausgebaut)
@@ -323,15 +332,18 @@ function char_archive_build_ucp_field_select_options()
     $options = array();
     $options[] = '0=-- kein Feld / Notizen verwenden --';
 
-    if($db->table_exists('application_ucp_fields'))
+    $source = char_archive_sheet_source();
+    $fields_table = $source.'_fields';
+    // Negative setting IDs identify Steckbriefe, positive ones retain legacy selections.
+    if($source && $db->table_exists($fields_table))
     {
-        $id_col = char_archive_table_has_column('application_ucp_fields', 'id') ? 'id' : (char_archive_table_has_column('application_ucp_fields', 'fieldid') ? 'fieldid' : '');
+        $id_col = char_archive_table_has_column($fields_table, 'id') ? 'id' : (char_archive_table_has_column($fields_table, 'fieldid') ? 'fieldid' : '');
         if($id_col !== '')
         {
             $label_col = '';
             foreach(array('label', 'fieldname', 'title', 'name') as $candidate)
             {
-                if(char_archive_table_has_column('application_ucp_fields', $candidate))
+                if(char_archive_table_has_column($fields_table, $candidate))
                 {
                     $label_col = $candidate;
                     break;
@@ -339,7 +351,7 @@ function char_archive_build_ucp_field_select_options()
             }
 
             $select_cols = ($label_col !== '') ? ($id_col . ',' . $label_col) : $id_col;
-            $query = $db->simple_select('application_ucp_fields', $select_cols);
+            $query = $db->simple_select($fields_table, $select_cols);
             while($row = $db->fetch_array($query))
             {
                 $field_id = intval($row[$id_col] ?? 0);
@@ -355,18 +367,18 @@ function char_archive_build_ucp_field_select_options()
                 }
 
                 $field_label = str_replace(array("\r", "\n", '='), array(' ', ' ', '-'), $field_label);
-                $options[] = $field_id . '=' . $field_label;
+                $options[] = ($source === 'steckbriefe' ? -$field_id : $field_id) . '=' . $field_label;
             }
         }
     }
 
-    return 'select\n' . implode('\n', $options);
+    return "select\n" . implode("\n", $options);
 }
 
 function char_archive_extract_ucp_field_value_from_snapshot($application_ucp_data, $field_id)
 {
     $field_id = intval($field_id);
-    if($field_id <= 0)
+    if(!$field_id)
     {
         return '';
     }
@@ -377,7 +389,10 @@ function char_archive_extract_ucp_field_value_from_snapshot($application_ucp_dat
         return '';
     }
 
-    $rows = $decoded['tables']['application_ucp_userfields'] ?? array();
+    $new = isset($decoded['tables']['steckbriefe_values']);
+    $field_id = ($field_id < 0) === $new ? abs($field_id) : char_archive_map_field(abs($field_id), $new);
+    if(!$field_id) return '';
+    $rows = char_archive_display_fields($decoded['tables']);
     if(!is_array($rows))
     {
         return '';
@@ -435,7 +450,7 @@ function char_archive_get_playerstat_archived_text($row)
     };
 
     $field_id = intval($mybb->settings['char_archive_playerstat_summary_fieldid'] ?? 0);
-    if($field_id > 0)
+    if($field_id !== 0)
     {
         $from_snapshot = char_archive_extract_ucp_field_value_from_snapshot((string)($row['application_ucp_data'] ?? ''), $field_id);
         if($from_snapshot !== '')
@@ -1561,6 +1576,202 @@ function char_archive_notify_main_account_archived($main_uid, $archived_username
     return false;
 }
 
+// Prefer the active plugin, never leftover tables from a previous installation.
+function char_archive_sheet_source()
+{
+    global $cache, $db;
+    $active = (array)($cache->read('plugins')['active'] ?? array());
+    foreach(array('steckbriefe' => 'steckbriefe_values', 'application_ucp' => 'application_ucp_userfields') as $plugin => $table)
+    {
+        if((isset($active[$plugin]) || in_array($plugin, $active, true)) && $db->table_exists($table))
+        {
+            return $plugin;
+        }
+    }
+    return '';
+}
+
+function char_archive_meta_keys()
+{
+    return array(-1 => 'wanted', -2 => 'wanted_url', -3 => 'affected', -4 => 'trigger_text');
+}
+
+function char_archive_collect_steckbriefe($uid)
+{
+    global $db;
+    $tables = array();
+    $fields = array();
+    $q = $db->simple_select('steckbriefe_fields', 'id,label,fieldname,fieldtyp');
+    while($field = $db->fetch_array($q))
+    {
+        $fields[$field['id']] = $field;
+    }
+    $q = $db->simple_select('steckbriefe_values', 'fieldid,value', "uid={$uid}");
+    while($row = $db->fetch_array($q))
+    {
+        $field = $fields[$row['fieldid']] ?? array();
+        $row['fieldlabel'] = ($field['label'] ?? '') ?: ($field['fieldname'] ?? '');
+        $row['fieldtyp'] = $field['fieldtyp'] ?? '';
+        $tables['steckbriefe_values'][] = $row;
+    }
+    $meta = $db->fetch_array($db->simple_select('steckbriefe_meta', implode(',', char_archive_meta_keys()), "uid={$uid}"));
+    if($meta)
+    {
+        $tables['steckbriefe_meta'][] = $meta;
+    }
+    return $tables ? array('tables' => $tables) : array();
+}
+
+// IDs belong to separate namespaces. Missing mappings must never fall back to equal IDs.
+function char_archive_map_field($id, $to_new)
+{
+    global $db;
+    static $maps = null;
+    if($maps === null)
+    {
+        $maps = array();
+        if($db->table_exists('steckbriefe_migration_map'))
+        {
+            $q = $db->simple_select('steckbriefe_migration_map', 'old_id,new_id', "type='field'");
+            while($row = $db->fetch_array($q))
+            {
+                $maps[1][(int)$row['old_id']] = (int)$row['new_id'];
+                $maps[0][(int)$row['new_id']] = (int)$row['old_id'];
+            }
+        }
+    }
+    return $maps[(int)$to_new][$id] ?? 0;
+}
+
+function char_archive_sheet_value($row)
+{
+    foreach(array('fieldvalue', 'value', 'content', 'data') as $key)
+    {
+        if(isset($row[$key]) && is_scalar($row[$key]) && (string)$row[$key] !== '')
+        {
+            return (string)$row[$key];
+        }
+    }
+    return '';
+}
+
+function char_archive_restore_sheet($uid, $raw)
+{
+    global $db;
+    $target = char_archive_sheet_source();
+    if(!$raw) return true;
+    if(!$target) return false;
+    $complete = true;
+
+    $tables = char_archive_decode_application_ucp_data($raw)['tables'];
+    $from_new = isset($tables['steckbriefe_values']) || isset($tables['steckbriefe_meta']);
+    $to_new = $target === 'steckbriefe';
+    $rows = $tables[$from_new ? 'steckbriefe_values' : 'application_ucp_userfields'] ?? array();
+    $meta = $tables['steckbriefe_meta'][0] ?? array();
+    $keys = char_archive_meta_keys();
+    $value_table = $to_new ? 'steckbriefe_values' : 'application_ucp_userfields';
+    $column = 'value';
+    if(!$to_new)
+    {
+        foreach(array('value', 'fieldvalue', 'content', 'data') as $candidate)
+        {
+            if($db->field_exists($candidate, $value_table))
+            {
+                $column = $candidate;
+                break;
+            }
+        }
+        if(!$db->field_exists($column, $value_table)) return false;
+        foreach($keys as $id => $key)
+        {
+            if(isset($meta[$key])) $rows[] = array('fieldid' => $id, 'value' => $meta[$key]);
+        }
+    }
+
+    $fields = array();
+    if($to_new || $from_new)
+    {
+        $q = $db->simple_select($target.'_fields', 'id,fieldtyp');
+        while($field = $db->fetch_array($q))
+        {
+            $fields[(int)$field['id']] = $field['fieldtyp'];
+        }
+    }
+    $values = array();
+    foreach($rows as $row)
+    {
+        $id = (int)($row['fieldid'] ?? 0);
+        if(!$id) continue;
+        $value = char_archive_sheet_value($row);
+        if(!$from_new) $value = char_archive_fix_bare_unicode_escapes($value);
+        if($id < 0 && $to_new)
+        {
+            if(isset($keys[$id])) $meta[$keys[$id]] = $value;
+            continue;
+        }
+        if($id > 0 && $from_new !== $to_new)
+        {
+            $id = char_archive_map_field($id, $to_new);
+            if(!$id || !isset($fields[$id]))
+            {
+                if($value !== '') $complete = false;
+                continue;
+            }
+            if(in_array($fields[$id], array('checkbox', 'multiselect', 'select_multiple'), true) && $value !== '')
+            {
+                if($to_new)
+                {
+                    $items = array_filter(array_map('trim', explode(',', $value)), 'strlen');
+                    $value = json_encode(array_values($items), JSON_UNESCAPED_UNICODE);
+                }
+                else
+                {
+                    $items = json_decode($value, true);
+                    if(is_array($items)) $value = implode(', ', $items);
+                }
+            }
+        }
+        if($to_new && !isset($fields[$id]))
+        {
+            if($value !== '') $complete = false;
+            continue;
+        }
+        $values[$id] = $value;
+    }
+
+    // Only write to the newly created account. Preserve the original archive entry.
+    foreach($values as $id => $value)
+    {
+        $db->insert_query($value_table, array(
+            'uid' => (int)$uid, 'fieldid' => $id, $column => $db->escape_string($value)
+        ));
+    }
+    if($to_new && $meta)
+    {
+        $data = array('uid' => (int)$uid);
+        foreach($keys as $key)
+        {
+            $data[$key] = $key === 'wanted' ? (int)!empty($meta[$key]) : $db->escape_string((string)($meta[$key] ?? ''));
+        }
+        $db->insert_query('steckbriefe_meta', $data);
+    }
+    return $complete && ($rows || $meta);
+}
+
+
+function char_archive_display_fields($tables)
+{
+    if(!isset($tables['steckbriefe_values'])) return $tables['application_ucp_userfields'] ?? array();
+    $rows = $tables['steckbriefe_values'];
+    foreach($rows as &$row)
+    {
+        if(!in_array($row['fieldtyp'] ?? '', array('checkbox', 'multiselect'), true)) continue;
+        $list = json_decode((string)($row['value'] ?? ''), true);
+        if(is_array($list)) $row['value'] = implode(', ', $list);
+    }
+    return $rows;
+}
+
 function char_archive_collect_application_ucp_snapshot($uid)
 {
     global $db;
@@ -1571,7 +1782,9 @@ function char_archive_collect_application_ucp_snapshot($uid)
         return array();
     }
 
-    if(!$db->table_exists('application_ucp_userfields'))
+    $source = char_archive_sheet_source();
+    if($source === 'steckbriefe') return char_archive_collect_steckbriefe($uid);
+    if($source !== 'application_ucp')
     {
         return array();
     }
@@ -1841,8 +2054,8 @@ function char_archive_archive_user($uid, $prefetched_user = array(), $options = 
     $auto_approve = !empty($options['auto_approve']) ? 1 : 0;
     $notify_main = array_key_exists('notify_main', $options) ? !empty($options['notify_main']) : true;
 
-    // Safely encode application data (flat rows array: [{"fieldid":1,"fieldvalue":"..."}, ...])
-    $encoded_appdata = (!empty($appdata) && is_array($appdata)) ? json_encode($appdata) : '';
+    // Keep legacy flat snapshots readable alongside the new table-based format.
+    $encoded_appdata = (!empty($appdata) && is_array($appdata)) ? json_encode($appdata, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE) : '';
     if($encoded_appdata === false) $encoded_appdata = '';
 
     $avatar = (string)($user['avatar'] ?? '');
@@ -2137,102 +2350,7 @@ function char_archive_recover_entry($aid)
         }
     }
 
-    // restore application_ucp rows
-    if(isset($entry['application_ucp_data']) && $entry['application_ucp_data'] !== null && (string)$entry['application_ucp_data'] !== '' && $db->table_exists('application_ucp_userfields') && char_archive_table_has_column('application_ucp_userfields', 'fieldid'))
-    {
-        $decoded  = char_archive_decode_application_ucp_data($entry['application_ucp_data']);
-        $ucp_rows = array();
-
-        if(!empty($decoded['tables']['application_ucp_userfields']) && is_array($decoded['tables']['application_ucp_userfields']))
-        {
-            $ucp_rows = $decoded['tables']['application_ucp_userfields'];
-        }
-
-        if(!empty($ucp_rows))
-        {
-            // Determine the value column name in the live table
-            $value_column = '';
-            foreach(array('value', 'fieldvalue', 'content', 'data') as $candidate)
-            {
-                if(char_archive_table_has_column('application_ucp_userfields', $candidate))
-                {
-                    $value_column = $candidate;
-                    break;
-                }
-            }
-
-            if($value_column !== '')
-            {
-                $db->delete_query('application_ucp_userfields', "uid={$new_uid}");
-                $insert_count = 0;
-                $skip_empty_row = 0;
-                $skip_bad_fieldid = 0;
-                $skip_zero_fieldid = 0;
-                $skip_no_value = 0;
-                foreach($ucp_rows as $field_row)
-                {
-                    if(!is_array($field_row) || empty($field_row))
-                    {
-                        $skip_empty_row++;
-                        continue;
-                    }
-                    if(!array_key_exists('fieldid', $field_row) || !is_numeric($field_row['fieldid']))
-                    {
-                        $skip_bad_fieldid++;
-                        continue;
-                    }
-                    $field_id = intval($field_row['fieldid']);
-                    if($field_id === 0)
-                    {
-                        $skip_zero_fieldid++;
-                        continue;
-                    }
-                    // Accept values under any known column name and prefer
-                    // the first non-empty value to handle mixed legacy rows
-                    // that may carry both value + fieldvalue keys.
-                    $field_value = null;
-                    $fallback_value = null;
-                    foreach(array($value_column, 'fieldvalue', 'value', 'content', 'data') as $vc)
-                    {
-                        if(!array_key_exists($vc, $field_row))
-                        {
-                            continue;
-                        }
-
-                        $candidate_value = (string)$field_row[$vc];
-                        if($fallback_value === null)
-                        {
-                            $fallback_value = $candidate_value;
-                        }
-
-                        if($candidate_value !== '')
-                        {
-                            $field_value = $candidate_value;
-                            break;
-                        }
-                    }
-                    if($field_value === null)
-                    {
-                        $field_value = $fallback_value;
-                    }
-                    if($field_value === null)
-                    {
-                        $skip_no_value++;
-                        continue;
-                    }
-
-                    $field_value = char_archive_fix_bare_unicode_escapes($field_value);
-
-                    $db->insert_query('application_ucp_userfields', array(
-                        'uid'        => $new_uid,
-                        'fieldid'    => $field_id,
-                        $value_column => $field_value,
-                    ));
-                    $insert_count++;
-                }
-            }
-        }
-    }
+    $sheet_complete = char_archive_restore_sheet($new_uid, $entry['application_ucp_data'] ?? '');
 
     $old_uid = intval($entry['old_uid']);
     char_archive_remap_content_user($old_uid, $new_uid, $desired_username, (string)$entry['username']);
@@ -2248,7 +2366,7 @@ function char_archive_recover_entry($aid)
     $table = 'rpg_char_archive';
     $db->update_query($table, array('recovered_uid'=>$new_uid), "aid={$aid}");
 
-    return array('new_uid'=>$new_uid);
+    return array('new_uid'=>$new_uid, 'sheet_complete'=>$sheet_complete);
 }
 
 /* Hook callbacks for deletion */

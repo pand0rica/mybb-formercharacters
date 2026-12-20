@@ -27,7 +27,7 @@ $l['char_archive_admin_alert_recovered_title'] = 'Charakter wiederhergestellt';
 $l['char_archive_admin_alert_recovered_message'] = 'Dein archivierter Charakter "{1}" wurde als neue UID {2} wiederhergestellt. Du kannst dich mit deinen Account-Zugangsdaten anmelden.';
 $l['char_archive_admin_mail_subject'] = 'Dein Charakter wurde wiederhergestellt';
 $l['char_archive_admin_mail_message_same_password'] = "Hallo,\n\nDein archivierter Charakter '{1}' wurde als neue Benutzer-ID {2} wiederhergestellt.\n\nDer wiederhergestellte Charakter nutzt jetzt dasselbe Passwort wie dein Hauptaccount.\n\nViele Grüße\n";
-$l['char_archive_admin_snapshot_title'] = 'application_ucp-Snapshot';
+$l['char_archive_admin_snapshot_title'] = 'Archivierter Steckbrief';
 $l['char_archive_admin_snapshot_summary'] = '{1} dynamische(s) Feld(er), {2} Tabelle(n), {3} Zeile(n)';
 $l['char_archive_admin_snapshot_more_fields'] = '+ {1} weitere(s) Feld(er)';
 
@@ -42,3 +42,4 @@ $l['char_archive_col_notes'] = 'Notizen';
 $l['char_archive_col_action'] = 'Aktion';
 $l['char_archive_confirm_title'] = 'Wiederherstellung bestätigen';
 $l['char_archive_admin_recovery_no_main_account'] = 'Wiederherstellung abgelehnt: Der Eintrag hat keinen Hauptaccount mit Passwort. Der wiederhergestellte Charakter übernimmt das Passwort des Hauptaccounts – ohne diesen lassen sich keine Zugangsdaten sicher vergeben. Weise zuerst einen Hauptaccount zu.';
+$l['char_archive_sheet_incomplete'] = 'Einige Steckbriefdaten konnten nicht übernommen werden. Der ursprüngliche Archiveintrag bleibt erhalten. Bitte prüfe die Feldzuordnung.';

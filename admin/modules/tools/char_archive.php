@@ -31,7 +31,7 @@ function char_archive_admin_render_ucp_snapshot_html($raw_snapshot)
 
     $decoded = char_archive_decode_application_ucp_data($raw_snapshot);
     $tables  = $decoded['tables'] ?? array();
-    $display_fields = $tables['application_ucp_userfields'] ?? array();
+    $display_fields = char_archive_display_fields($tables);
 
     if(empty($display_fields) && empty($tables))
     {
@@ -195,7 +195,12 @@ if($mybb->get_input('recover', MyBB::INPUT_INT) && $mybb->get_input('aid', MyBB:
             my_mail($main['email'], $lang->char_archive_admin_mail_subject, $message);
         }
 
-        flash_message(str_replace('{1}', $new_uid, $lang->char_archive_recovery_success_admin_same_password), 'success');
+        $message = str_replace('{1}', $new_uid, $lang->char_archive_recovery_success_admin_same_password);
+        if(empty($res['sheet_complete']))
+        {
+            $message .= ' ' . $lang->char_archive_sheet_incomplete;
+        }
+        flash_message($message, empty($res['sheet_complete']) ? 'error' : 'success');
     }
     else
     {

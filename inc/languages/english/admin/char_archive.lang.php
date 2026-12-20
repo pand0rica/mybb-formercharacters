@@ -27,7 +27,7 @@ $l['char_archive_admin_alert_recovered_title'] = 'Character recovered';
 $l['char_archive_admin_alert_recovered_message'] = 'Your archived character "{1}" was recovered as new uid {2}. You can log in with your account credentials.';
 $l['char_archive_admin_mail_subject'] = 'Your character has been recovered';
 $l['char_archive_admin_mail_message_same_password'] = "Hello,\n\nYour archived character '{1}' has been recovered as new user id: {2}.\n\nThe recovered character uses the same password as your main account.\n\nRegards\n";
-$l['char_archive_admin_snapshot_title'] = 'application_ucp snapshot';
+$l['char_archive_admin_snapshot_title'] = 'Archived character sheet';
 $l['char_archive_admin_snapshot_summary'] = '{1} dynamic field(s), {2} table(s), {3} row(s)';
 $l['char_archive_admin_snapshot_more_fields'] = '+ {1} more field(s)';
 
@@ -42,3 +42,4 @@ $l['char_archive_col_notes'] = 'Notes';
 $l['char_archive_col_action'] = 'Action';
 $l['char_archive_confirm_title'] = 'Confirm Recovery';
 $l['char_archive_admin_recovery_no_main_account'] = 'Recovery refused: the entry has no main account with a password. The recovered character takes over the main account\'s password – without one, no login data can be issued safely. Assign a main account first.';
+$l['char_archive_sheet_incomplete'] = 'Some character sheet data could not be restored. The original archive entry is preserved. Please check the field mapping.';
